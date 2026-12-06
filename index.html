@@ -1,642 +1,259 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Błądzący student</title>
+<title>Biegun niedostępności Żabki</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="css/MarkerCluster.css">
+<link rel="stylesheet" href="css/MarkerCluster.Default.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet-mouse-position@1.2.0/src/L.Control.MousePosition.css">
+
 <style>
-  html, body, #map { width: 100%; height: 100%; margin: 0; padding: 0; }
-  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1b2430; }
-  .panel { background: rgba(255,255,255,.95); border-radius: 8px; box-shadow: 0 2px 12px rgba(0,0,0,.25);
-           padding: 10px 14px; width: 330px; max-height: calc(100vh - 40px); overflow-y: auto; }
-  .panel h1 { font-size: 20px; margin: 0 0 2px; line-height: 1.15; }
-  .panel p { margin: 4px 0; }
-  .sub { color: #555; }
-  .panel details > summary { cursor: pointer; font-weight: 600; margin: 8px 0 4px; }
-  .row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
-  .row > span:first-child { width: 125px; flex: none; }
-  .row input[type=range] { flex: 1; }
-  .row output { width: 58px; text-align: right; font-variant-numeric: tabular-nums; }
-  .panel button { font: inherit; padding: 5px 10px; margin: 4px 4px 4px 0; border: 1px solid #8aa; border-radius: 5px;
-                  background: #f3f7f8; cursor: pointer; }
-  .panel button:hover { background: #e3eef0; }
-  .panel button.main { background: #d7263d; border-color: #b01d31; color: #fff; font-weight: 600; }
-  .panel button:disabled { opacity: .5; cursor: default; }
-  .status { color: #555; font-size: 13px; min-height: 1.4em; }
-  table.res { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin-top: 4px; }
-  table.res td { padding: 2px 3px; border-bottom: 1px solid #e6e6e6; }
-  table.res td:nth-child(n+2) { text-align: right; white-space: nowrap; }
-  #hist { width: 100%; height: 130px; display: block; margin-top: 6px; }
-  .legend-h { display: flex; gap: 10px; font-size: 12px; color: #444; flex-wrap: wrap; }
-  .legend-h i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 3px; }
-  .note { color: #666; font-size: 12px; }
-  .walkinfo { font-variant-numeric: tabular-nums; }
-  .colorbar { height: 8px; border-radius: 4px; margin: 4px 0 0;
-              background: linear-gradient(90deg, #2c1e6b, #2f5fa8, #1f9e89, #8fd14f, #fde725); }
-  .cb-lab { display: flex; justify-content: space-between; font-size: 12px; color: #555; }
-  @media (max-width: 600px) { .panel { width: 250px; font-size: 13px; } .row > span:first-child { width: 95px; } }
+html, body, #map { height: 100%; margin: 0; }
+.zdot { width: 10px; height: 10px; background: #1f9d55;
+border: 2px solid white; border-radius: 50%; }
+.rank { background: #c2185b; color: white; border-radius: 50%;
+text-align: center; line-height: 26px; font-weight: bold; }
+.panel { background: white; padding: 12px; border-radius: 8px;
+max-width: 280px; font: 14px system-ui; }
+.big { font-size: 28px; color: #1d6b3a; font-weight: bold; }
 </style>
 </head>
 <body>
 <div id="map"></div>
-
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="js/leaflet-heat.js"></script>
-<script>
-{
-const $ = id => document.getElementById(id);
-const SPEED_KMH = 3;                      // tempo studenta po pubie
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-const HW = '^(primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|' +
-           'living_street|pedestrian|service|footway|path|steps|cycleway|track)$';
-const fmtKm = m => (m / 1000).toLocaleString('pl-PL', { maximumFractionDigits: m < 10000 ? 2 : 0 }) + ' km';
-const fmtT = m => { const h = m / 1000 / SPEED_KMH; if (h < 1) return Math.round(h * 60) + ' min';
-  if (h < 48) return Math.floor(h) + ' h ' + Math.round((h % 1) * 60) + ' min'; return (h / 24).toFixed(1).replace('.', ',') + ' doby'; };
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+<script src="js/leaflet.markercluster.js"></script>
+<script src="js/d3-delaunay.min.js"></script>
+<script src="data/miejscowosci_PL.js"></script>
+<script src="https://unpkg.com/leaflet-mouse-position@1.2.0/src/L.Control.MousePosition.js"></script>
+<script type="module">
 
-// ------------------------------------------------------------------
-// 1. Mapa i podkłady (dwie usługi TMS/XYZ)
-// ------------------------------------------------------------------
-const map = L.map('map', { maxZoom: 19 }).setView([52.2203, 21.0110], 16);
-map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a> | Błądzący student');
-const carto = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-  maxZoom: 19, subdomains: 'abcd', attribution: '&copy; OpenStreetMap, &copy; CARTO' }).addTo(map);
+
+// Prostok�t otaczaj�cy Polsk�: naro�niki po�udniowo-zachodni i p�nocno-wschodni [szeroko��, d�ugo��]
+const bb = L.latLngBounds([49.002, 14.1229], [54.8364, 24.1458]);
+const map = L.map('map', {wheelDebounceTime: 15});
+// Esri World Light Gray: jasny podk�ad bez klucza API (kafelki do zoomu 16, dalej powi�kszane)
+const base = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+maxZoom: 19, maxNativeZoom: 16, attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, & copy; OpenStreetMap'
+});
+base.addTo(map);
+map.fitBounds(bb);
+
+// ---- Drugi podkład, panel warstw i skala ----
 const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
-const esri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-  maxZoom: 19, attribution: 'Zdjęcia: &copy; Esri, Maxar, Earthstar Geographics' });
-
-const streetsLayer = L.geoJSON(null).addTo(map);   // ulice (krawędzie grafu)
-const poiLayer = L.geoJSON(null).addTo(map);       // puby i akademiki
-const pathLayer = L.layerGroup().addTo(map);       // najkrótsza droga, start, cel
-const walkLayer = L.layerGroup().addTo(map);       // animowany student
-const heat = L.heatLayer([], { radius: 18, blur: 16, maxZoom: 17 });
-
-L.control.layers(
-  { 'CARTO jasny': carto, 'OpenStreetMap': osm, 'Esri World Imagery': esri },
-  { 'Ulice (graf)': streetsLayer, 'Puby i akademiki': poiLayer, 'Najkrótsza droga': pathLayer,
-    'Student w drodze': walkLayer, 'Mapa cieplna odwiedzin': heat },
-  { collapsed: window.innerWidth < 900 }
-).addTo(map);
-L.control.scale({ imperial: false }).addTo(map);
-
-// ------------------------------------------------------------------
-// 2. Panel
-// ------------------------------------------------------------------
-const Panel = L.Control.extend({
-  options: { position: 'topleft' },
-  onAdd: function () {
-    const el = L.DomUtil.create('div', 'panel');
-    el.innerHTML = `
-      <h1>Błądzący student</h1>
-      <p class="sub">Student wychodzi z pubu i na każdym skrzyżowaniu wybiera ulicę losowo.
-      Ile przejdzie, zanim trafi do akademika?</p>
-      <p class="status" id="status">Wczytywanie ulic z OpenStreetMap…</p>
-      <button id="b-load">Wczytaj ulice z widoku</button>
-      <div class="row"><span>kliknięcie w mapę:</span>
-        <label><input type="radio" name="mode" value="start" checked> start</label>
-        <label><input type="radio" name="mode" value="target"> cel</label></div>
-      <p class="note">Pomarańczowe kropki to puby (kliknij: start), niebieskie to akademiki (kliknij: cel).</p>
-
-      <details open><summary>Parametry</summary>
-        <div class="row"><span>liczba studentów</span><input type="range" id="p-n" min="50" max="2000" step="50" value="300"><output id="o-n">300</output></div>
-        <div class="row"><span>orientacja β</span><input type="range" id="p-beta" min="0" max="3" step="0.1" value="0"><output id="o-beta">0</output></div>
-        <div class="row"><span>limit drogi</span><input type="range" id="p-cap" min="10" max="5000" step="10" value="2000"><output id="o-cap">2000 km</output></div>
-        <div class="row"><label><input type="checkbox" id="p-nb"> nie zawraca na skrzyżowaniu</label></div>
-        <p class="note">β = 0: wybór całkiem losowy. β &gt; 0: ulice prowadzące w stronę akademika
-        mają wagę e<sup>β·cos θ</sup>, gdzie θ to kąt między ulicą a kierunkiem do celu.</p>
-        <button class="main" id="b-sim">Symuluj</button>
-        <button id="b-one">Pokaż jednego studenta</button>
-        <div class="row"><span>tempo animacji</span><input type="range" id="p-speed" min="0.5" max="4.5" step="0.1" value="2"><output id="o-speed"></output></div>
-        <div class="walkinfo note" id="walkinfo"></div>
-      </details>
-
-      <details open><summary>Wyniki</summary>
-        <table class="res" id="res"></table>
-        <canvas id="hist"></canvas>
-        <div class="legend-h"><span><i style="background:#1a9850"></i>najkrótsza</span>
-          <span><i style="background:#d7263d"></i>średnia dokładna</span><span><i style="background:#555"></i>mediana MC</span></div>
-      </details>
-
-      <details><summary>Kolory ulic</summary>
-        <div class="row"><label><input type="radio" name="color" value="visits" checked> liczba przejść</label></div>
-        <div class="row"><label><input type="radio" name="color" value="mfpt"> oczekiwana droga do akademika</label></div>
-        <div class="colorbar"></div><div class="cb-lab"><span id="cb-lo">mało</span><span id="cb-hi">dużo</span></div>
-      </details>
-
-      <details><summary>Jak to policzono</summary>
-        <p class="note">Ulice z OSM tworzą graf: węzły to skrzyżowania i ślepe końce, krawędzie to odcinki ulic
-        między nimi, z długością ℓ. Dla błądzenia bez pamięci (β = 0) oczekiwana droga T<sub>i</sub> z węzła i do celu
-        spełnia d<sub>i</sub>T<sub>i</sub> − Σ<sub>j</sub>T<sub>j</sub> = Σ ℓ<sub>ij</sub> przy T<sub>cel</sub> = 0, gdzie d<sub>i</sub> to stopień węzła.
-        Macierz tego układu to laplasjan grafu, więc jest symetryczna i dodatnio określona.
-        Rozwiązuje go metoda gradientów sprzężonych dla wszystkich węzłów naraz. Symulacja Monte Carlo pozwala
-        dodać orientację i zakaz zawracania, których to równanie nie obejmuje.</p>
-      </details>`;
-    L.DomEvent.disableClickPropagation(el);
-    L.DomEvent.disableScrollPropagation(el);
-    return el;
-  }
+maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin',
+attribution: '&copy; OpenStreetMap'
 });
-new Panel().addTo(map);
+base.once('tileerror', () => {
+if (map.hasLayer(base)) {
+map.removeLayer(base);
+osm.addTo(map);
+}
+});
+const podklady = {'Esri jasnoszary': base, 'OpenStreetMap': osm};
+const warstwy = L.control.layers(podklady, {}).addTo(map);
+L.control.scale({imperial: false}).addTo(map);
 
-// ------------------------------------------------------------------
-// 3. Pobranie danych z Overpass API i budowa grafu
-// ------------------------------------------------------------------
-let G = null;                 // graf
-let poiFC = null;             // GeoJSON pubów i akademików
-let start = -1, target = -1;  // indeksy węzłów
-let visitsE = null, Tfield = null, Tmax = 1, shortest = NaN, results = null;
-let colorMode = 'visits';
+// ---- Warstwa odległości (gotowy obraz) ----
+map.createPane('distance');
+map.getPane('distance').style.zIndex = 350;
+const raster = L.imageOverlay('data/odleglosci.png', bb,
+{opacity: 0.75, pane: 'distance'});
+raster.addTo(map);
+warstwy.addOverlay(raster, 'Odległość');
 
-function haversine(a, b, c, d) {
-  const R = 6371008.8, r = Math.PI / 180;
-  const x = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(x));
-}
+// ---- Wczytanie sklepów z pliku GeoJSON (await czeka na odpowiedź serwera) ----
+const response = await fetch('data/zabki.geojson');
+if (!response.ok) throw new Error('Nie udało się wczytać zabki.geojson');
+const zabkiGeoJSON = await response.json();
+console.log('Wczytano sklepów:', zabkiGeoJSON.features.length);
 
-async function overpass(s, w, n, e) {
-  const bb = [s, w, n, e].map(v => v.toFixed(5)).join(',');
-  const q = `[out:json][timeout:40];
-    way["highway"~"${HW}"]["area"!="yes"]["access"!~"^(private|no)$"]["footway"!~"^(sidewalk|crossing)$"](${bb});
-    out geom;
-    (nwr["amenity"~"^(pub|bar)$"](${bb}); nwr["building"="dormitory"](${bb}););
-    out center;`;
-  let lastErr;
-  for (const url of OVERPASS) {
-    try {
-      const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q),
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return await r.json();
-    } catch (err) { lastErr = err; }
-  }
-  throw lastErr;
+// ---- Sklepy ----
+function esc(tekst) { // znaki specjalne HTML -> bezpieczne kody
+if (tekst === null || tekst === undefined) return '';
+return String(tekst)
+.split('&').join('&amp;')
+.split('<').join('&lt;')
+.split('>').join('&gt;')
+.split('"').join('&quot;')
+.split("'").join('&#39;');
 }
+function niepusty(tekst) { // czy napis zawiera coś poza spacjami?
+return tekst !== null && tekst !== undefined && String(tekst).trim() !== '';
+}
+function opisSklepu(wl) {
+const adres = [wl.addr, wl.city].filter(niepusty).join(', ');
+if (adres === '') return esc(wl.name) + ' — brak danych adresowych';
+return esc(wl.name) + ': ' + esc(adres);
+}
+const icon = L.divIcon({className: '', html: '<div class="zdot"></div>',
+iconSize: [14, 14]});
+const shopLayer = L.geoJSON(zabkiGeoJSON, {
+pointToLayer: (feature, latlng) => L.marker(latlng, {icon: icon}),
+onEachFeature: (feature, layer) => {
+const id = feature.properties.id;
+layer.bindTooltip(opisSklepu(feature.properties));
+layer.on('mouseover', () => pokazKomorke(id));
+layer.on('mouseout', () => cells.clearLayers());
+}
+});
+const clusters = L.markerClusterGroup({
+disableClusteringAtZoom: 15, animate: false, showCoverageOnHover: false
+});
+clusters.addLayer(shopLayer);
+clusters.addTo(map);
+warstwy.addOverlay(clusters, 'Żabki');
 
-function buildGraph(elements) {
-  // surowy graf węzłów OSM
-  const coord = new Map(), nbrs = new Map(), segName = new Map();
-  const key = (a, b) => a < b ? a + '_' + b : b + '_' + a;
-  for (const el of elements) {
-    if (el.type !== 'way' || !el.tags || !el.tags.highway || !el.geometry) continue;
-    const name = el.tags.name || ({ footway: 'chodnik/ścieżka', path: 'ścieżka', service: 'droga dojazdowa',
-      steps: 'schody', cycleway: 'droga rowerowa', track: 'droga gruntowa' }[el.tags.highway] || 'ulica bez nazwy');
-    for (let k = 0; k < el.nodes.length; k++) {
-      const id = el.nodes[k], g = el.geometry[k];
-      if (!g) continue;
-      coord.set(id, [g.lat, g.lon]);
-      if (!nbrs.has(id)) nbrs.set(id, new Set());
-      if (k > 0 && el.geometry[k-1]) {
-        const p = el.nodes[k-1];
-        if (p === id) continue;
-        nbrs.get(id).add(p); nbrs.get(p).add(id);
-        if (!segName.has(key(p, id))) segName.set(key(p, id), name);
-      }
-    }
-  }
-  // ściąganie łańcuchów węzłów stopnia 2 do jednej krawędzi między skrzyżowaniami
-  const isJ = id => nbrs.get(id).size !== 2;
-  const used = new Set();
-  const edges = [];
-  for (const [u, set] of nbrs) {
-    if (!isJ(u)) continue;
-    for (const v0 of set) {
-      if (used.has(key(u, v0))) continue;
-      used.add(key(u, v0));
-      const geom = [coord.get(u), coord.get(v0)];
-      let len = haversine(...coord.get(u), ...coord.get(v0));
-      let prev = u, cur = v0;
-      while (!isJ(cur)) {
-        let next = null;
-        for (const x of nbrs.get(cur)) if (x !== prev) next = x;
-        if (next === null || used.has(key(cur, next))) break;
-        used.add(key(cur, next));
-        len += haversine(...coord.get(cur), ...coord.get(next));
-        geom.push(coord.get(next));
-        prev = cur; cur = next;
-      }
-      if (cur !== u && isJ(cur)) edges.push({ u, v: cur, len, geom, name: segName.get(key(u, v0)) });
-    }
-  }
-  // największa spójna składowa
-  const adj0 = new Map();
-  edges.forEach((e, i) => {
-    if (!adj0.has(e.u)) adj0.set(e.u, []); if (!adj0.has(e.v)) adj0.set(e.v, []);
-    adj0.get(e.u).push(i); adj0.get(e.v).push(i);
-  });
-  const comp = new Map(); let best = -1, bestSize = 0, c = 0;
-  for (const s of adj0.keys()) {
-    if (comp.has(s)) continue;
-    let size = 0; const stack = [s]; comp.set(s, c);
-    while (stack.length) {
-      const x = stack.pop(); size++;
-      for (const ei of adj0.get(x)) { const e = edges[ei]; const y = e.u === x ? e.v : e.u;
-        if (!comp.has(y)) { comp.set(y, c); stack.push(y); } }
-    }
-    if (size > bestSize) { bestSize = size; best = c; }
-    c++;
-  }
-  const ids = [...adj0.keys()].filter(id => comp.get(id) === best);
-  const index = new Map(ids.map((id, i) => [id, i]));
-  const N = ids.length;
-  const lat = new Float64Array(N), lon = new Float64Array(N);
-  ids.forEach((id, i) => { [lat[i], lon[i]] = coord.get(id); });
-  const E = edges.filter(e => index.has(e.u));
-  const eu = new Int32Array(E.length), ev = new Int32Array(E.length), elen = new Float64Array(E.length);
-  E.forEach((e, i) => { eu[i] = index.get(e.u); ev[i] = index.get(e.v); elen[i] = e.len; });
-  // zapis CSR: dla węzła i sąsiedztwa off[i]..off[i+1]
-  const deg = new Int32Array(N);
-  for (let i = 0; i < E.length; i++) { deg[eu[i]]++; deg[ev[i]]++; }
-  const off = new Int32Array(N + 1);
-  for (let i = 0; i < N; i++) off[i+1] = off[i] + deg[i];
-  const fill = off.slice(0, N), nbrE = new Int32Array(off[N]), nbrO = new Int32Array(off[N]);
-  for (let i = 0; i < E.length; i++) {
-    nbrE[fill[eu[i]]] = i; nbrO[fill[eu[i]]++] = ev[i];
-    nbrE[fill[ev[i]]] = i; nbrO[fill[ev[i]]++] = eu[i];
-  }
-  return { N, M: E.length, lat, lon, eu, ev, elen, off, nbrE, nbrO,
-           geom: E.map(e => e.geom), name: E.map(e => e.name) };
+// ---- Geometria: lokalne przybliżenie płaskie ----
+const LAT0 = 52, LON0 = 19.4;
+const B = 111195;
+const A = B * Math.cos(LAT0 * Math.PI / 180);
+function proj(lat, lon) { // stopnie -> metry [x, y]
+return [(lon - LON0) * A, (lat - LAT0) * B];
 }
-
-function nearestNode(lat, lon) {
-  let best = -1, bd = Infinity;
-  const k = Math.cos(lat * Math.PI / 180);
-  for (let i = 0; i < G.N; i++) {
-    const d = (G.lat[i] - lat) ** 2 + ((G.lon[i] - lon) * k) ** 2;
-    if (d < bd) { bd = d; best = i; }
-  }
-  return best;
+function unproj(x, y) { // metry -> stopnie [lat, lon]
+return [LAT0 + y / B, LON0 + x / A];
 }
-
-// ------------------------------------------------------------------
-// 4. Rachunki: Dijkstra, dokładna średnia droga (CG), Monte Carlo
-// ------------------------------------------------------------------
-function dijkstra(s) {
-  const N = G.N, dist = new Float64Array(N).fill(Infinity), prevE = new Int32Array(N).fill(-1);
-  const heapN = [], heapD = [];
-  const push = (n, d) => { heapN.push(n); heapD.push(d); let i = heapN.length - 1;
-    while (i > 0) { const p = (i - 1) >> 1; if (heapD[p] <= heapD[i]) break;
-      [heapN[p], heapN[i]] = [heapN[i], heapN[p]]; [heapD[p], heapD[i]] = [heapD[i], heapD[p]]; i = p; } };
-  const pop = () => { const n = heapN[0], d = heapD[0], ln = heapN.pop(), ld = heapD.pop();
-    if (heapN.length) { heapN[0] = ln; heapD[0] = ld; let i = 0;
-      for (;;) { const l = 2*i + 1, r = l + 1; let m = i;
-        if (l < heapN.length && heapD[l] < heapD[m]) m = l; if (r < heapN.length && heapD[r] < heapD[m]) m = r;
-        if (m === i) break; [heapN[m], heapN[i]] = [heapN[i], heapN[m]]; [heapD[m], heapD[i]] = [heapD[i], heapD[m]]; i = m; } }
-    return [n, d]; };
-  dist[s] = 0; push(s, 0);
-  while (heapN.length) {
-    const [x, d] = pop();
-    if (d > dist[x]) continue;
-    for (let k = G.off[x]; k < G.off[x+1]; k++) {
-      const y = G.nbrO[k], nd = d + G.elen[G.nbrE[k]];
-      if (nd < dist[y]) { dist[y] = nd; prevE[y] = G.nbrE[k]; push(y, nd); }
-    }
-  }
-  return { dist, prevE };
+function odleglosc(p, q) { // odległość punktów [x, y] w metrach
+return Math.hypot(p[0] - q[0], p[1] - q[1]);
 }
-
-// Oczekiwana droga do celu T_i: (D − A) T = s na węzłach ≠ cel, PCG z prekondycjonerem diagonalnym.
-function exactMFPT(tg) {
-  const N = G.N, { off, nbrO, nbrE, elen } = G;
-  const d = new Float64Array(N), b = new Float64Array(N);
-  for (let i = 0; i < N; i++) { d[i] = off[i+1] - off[i]; if (i !== tg) for (let k = off[i]; k < off[i+1]; k++) b[i] += elen[nbrE[k]]; }
-  const Ax = (x, out) => {
-    for (let i = 0; i < N; i++) {
-      if (i === tg) { out[i] = 0; continue; }
-      let s = d[i] * x[i];
-      for (let k = off[i]; k < off[i+1]; k++) { const j = nbrO[k]; if (j !== tg) s -= x[j]; }
-      out[i] = s;
-    }
-  };
-  const x = new Float64Array(N), r = b.slice(), z = new Float64Array(N), p = new Float64Array(N), q = new Float64Array(N);
-  for (let i = 0; i < N; i++) { z[i] = r[i] / d[i]; p[i] = z[i]; }
-  let rz = 0, bn = 0; for (let i = 0; i < N; i++) { rz += r[i] * z[i]; bn += b[i] * b[i]; }
-  let it = 0;
-  for (; it < 20000; it++) {
-    Ax(p, q);
-    let pq = 0; for (let i = 0; i < N; i++) pq += p[i] * q[i];
-    const a = rz / pq; let rn = 0;
-    for (let i = 0; i < N; i++) { x[i] += a * p[i]; r[i] -= a * q[i]; rn += r[i] * r[i]; }
-    if (rn < 1e-20 * bn) break;
-    let rz2 = 0; for (let i = 0; i < N; i++) { z[i] = r[i] / d[i]; rz2 += r[i] * z[i]; }
-    const beta = rz2 / rz; rz = rz2;
-    for (let i = 0; i < N; i++) p[i] = z[i] + beta * p[i];
-  }
-  x[tg] = 0;
-  return { T: x, iterations: it + 1 };
-}
-
-// wagi wyboru krawędzi e^{β cos θ}
-function choiceWeights(beta) {
-  const w = new Float64Array(G.nbrO.length).fill(1);
-  if (beta === 0) return w;
-  const k = Math.cos(G.lat[target] * Math.PI / 180);
-  for (let i = 0; i < G.N; i++) {
-    const tx = (G.lon[target] - G.lon[i]) * k, ty = G.lat[target] - G.lat[i], tn = Math.hypot(tx, ty);
-    for (let a = G.off[i]; a < G.off[i+1]; a++) {
-      const e = G.nbrE[a], g = G.geom[e];
-      const nxt = G.eu[e] === i ? g[1] : g[g.length - 2];          // pierwszy krok wzdłuż ulicy
-      const dx = (nxt[1] - G.lon[i]) * k, dy = nxt[0] - G.lat[i], dn = Math.hypot(dx, dy);
-      const cos = tn > 0 && dn > 0 ? (dx * tx + dy * ty) / (dn * tn) : 0;
-      w[a] = Math.exp(beta * cos);
-    }
-  }
-  return w;
-}
-
-function walkOnce(w, nb, cap, visits, trace) {
-  const { off, nbrE, nbrO, elen } = G;
-  let i = start, pe = -1, L = 0;
-  while (i !== target && L < cap) {
-    const a = off[i], b = off[i+1], skip = nb && b - a > 1 ? pe : -2;
-    let tot = 0;
-    for (let k = a; k < b; k++) if (nbrE[k] !== skip) tot += w[k];
-    let r = Math.random() * tot, k = a, last = -1;
-    for (; k < b; k++) { if (nbrE[k] === skip) continue; last = k; r -= w[k]; if (r <= 0) break; }
-    if (k >= b) k = last;
-    const e = nbrE[k];
-    L += elen[e]; pe = e;
-    if (visits) visits[e]++;
-    if (trace) trace.push(k);
-    i = nbrO[k];
-  }
-  return i === target ? L : Infinity;
-}
-
-// ------------------------------------------------------------------
-// 5. Rysowanie
-// ------------------------------------------------------------------
-const VIR = [[44,30,107],[47,95,168],[31,158,137],[143,209,79],[253,231,37]];
-function colormap(t) {
-  t = Math.max(0, Math.min(1, t)) * (VIR.length - 1);
-  const i = Math.min(VIR.length - 2, Math.floor(t)), f = t - i, a = VIR[i], b = VIR[i+1];
-  return `rgb(${a.map((v, j) => Math.round(v + f * (b[j] - v))).join(',')})`;
-}
-let vmax = 1, vmin = 1, Trank = null;
-function edgeStyle(f) {
-  const e = f.properties.e;
-  if (colorMode === 'visits' && visitsE) {
-    const v = visitsE[e];
-    if (v === 0) return { color: '#b9c0c7', weight: 1.5, opacity: 0.8 };
-    const t = vmax > vmin ? Math.log(v / vmin) / Math.log(vmax / vmin) : 1;
-    return { color: colormap(t), weight: 2 + 4 * t, opacity: 0.95 };
-  }
-  if (colorMode === 'mfpt' && Tfield) {
-    const t = 0.5 * (Trank[G.eu[e]] + Trank[G.ev[e]]);       // kolor wg kwantyla, nie wartości
-    return { color: colormap(1 - t), weight: 3, opacity: 0.95 };
-  }
-  return { color: '#6d7a88', weight: 2, opacity: 0.8 };
-}
-function edgeTooltip(layer) {
-  const e = layer.feature.properties.e;
-  let s = '<b>' + esc(G.name[e]) + '</b><br>odcinek: ' + Math.round(G.elen[e]) + ' m';
-  if (visitsE) s += '<br>przejścia studentów: ' + visitsE[e].toLocaleString('pl-PL');
-  if (Tfield) s += '<br>oczekiwana droga stąd do akademika: ' + fmtKm(0.5 * (Tfield[G.eu[e]] + Tfield[G.ev[e]]));
-  return s;
-}
-function drawStreets() {
-  streetsLayer.clearLayers();
-  const fc = { type: 'FeatureCollection', features: G.geom.map((g, e) => ({ type: 'Feature',
-    properties: { e }, geometry: { type: 'LineString', coordinates: g.map(p => [p[1], p[0]]) } })) };
-  streetsLayer.options.style = edgeStyle;
-  streetsLayer.options.onEachFeature = (f, layer) => layer.bindTooltip(edgeTooltip, { sticky: true });
-  streetsLayer.addData(fc);
-}
-function restyle() {
-  if (visitsE) { vmax = 1; vmin = Infinity;
-    for (let e = 0; e < G.M; e++) { const v = visitsE[e]; if (v > vmax) vmax = v; if (v > 0 && v < vmin) vmin = v; } }
-  streetsLayer.setStyle(edgeStyle);
-  $('cb-lo').textContent = colorMode === 'mfpt' ? 'daleko (w sensie błądzenia)' : 'rzadko';
-  $('cb-hi').textContent = colorMode === 'mfpt' ? 'blisko' : 'często';
-}
-
-function drawPois() {
-  poiLayer.clearLayers();
-  poiLayer.options.pointToLayer = (f, ll) => L.circleMarker(ll, { radius: 7, weight: 2, color: '#fff', fillOpacity: 1,
-    fillColor: f.properties.typ === 'pub' ? '#f28e2b' : '#2b6cb0' });
-  poiLayer.options.onEachFeature = (f, layer) => {
-    layer.bindTooltip((f.properties.typ === 'pub' ? 'Pub: ' : 'Akademik: ') + esc(f.properties.nazwa));
-    layer.on('click', ev => { L.DomEvent.stop(ev);
-      const n = nearestNode(ev.latlng.lat, ev.latlng.lng);
-      if (f.properties.typ === 'pub') setStart(n, f.properties.nazwa); else setTarget(n, f.properties.nazwa); });
-  };
-  poiLayer.addData(poiFC);
-}
-
-let startName = 'start', targetName = 'cel';
-function drawEnds() {
-  pathLayer.clearLayers();
-  if (start < 0 || target < 0) return;
-  const { dist, prevE } = dijkstra(start);
-  shortest = dist[target];
-  const pts = []; let x = target;
-  while (x !== start && prevE[x] >= 0) {
-    const e = prevE[x], g = G.geom[e];
-    const seg = G.ev[e] === x ? g.slice().reverse() : g.slice();      // od x wstecz
-    pts.push(...seg); x = G.eu[e] === x ? G.ev[e] : G.eu[e];
-  }
-  L.polyline(pts, { color: '#1a9850', weight: 5, dashArray: '8 8', opacity: 0.9 })
-    .bindTooltip('Najkrótsza droga: ' + fmtKm(shortest) + ' (' + fmtT(shortest) + ')', { sticky: true }).addTo(pathLayer);
-  L.circleMarker([G.lat[start], G.lon[start]], { radius: 10, color: '#fff', weight: 3, fillColor: '#f28e2b', fillOpacity: 1 })
-    .bindTooltip('Start: ' + esc(startName), { permanent: true, direction: 'top', offset: [0, -8] }).addTo(pathLayer);
-  L.circleMarker([G.lat[target], G.lon[target]], { radius: 10, color: '#fff', weight: 3, fillColor: '#2b6cb0', fillOpacity: 1 })
-    .bindTooltip('Cel: ' + esc(targetName), { permanent: true, direction: 'top', offset: [0, -8] }).addTo(pathLayer);
-}
-
-function onEndsChanged() {
-  stopAnim(); results = null; visitsE = null; heat.setLatLngs([]);
-  if (start < 0 || target < 0) return;
-  drawEnds();
-  const t0 = performance.now();
-  const r = exactMFPT(target);
-  Tfield = r.T; Tmax = 0; for (let i = 0; i < G.N; i++) if (Tfield[i] > Tmax) Tmax = Tfield[i];
-  const order = Array.from({ length: G.N }, (_, i) => i).sort((a, b) => Tfield[a] - Tfield[b]);
-  Trank = new Float64Array(G.N); order.forEach((i, r) => { Trank[i] = r / (G.N - 1); });
-  $('status').textContent = `Graf: ${G.N} skrzyżowań, ${G.M} odcinków. Równanie rozwiązane w ${r.iterations} iteracjach CG (${Math.round(performance.now() - t0)} ms).`;
-  restyle(); showResults();
-}
-function setStart(n, name) { start = n; startName = name || 'punkt na mapie'; if (start === target) target = -1; onEndsChanged(); }
-function setTarget(n, name) { target = n; targetName = name || 'punkt na mapie'; if (start === target) start = -1; onEndsChanged(); }
-
-function showResults() {
-  const rows = [];
-  if (isFinite(shortest)) rows.push(['najkrótsza droga', fmtKm(shortest), fmtT(shortest)]);
-  if (Tfield && start >= 0) rows.push(['średnia droga (dokładnie, β = 0)', fmtKm(Tfield[start]), fmtT(Tfield[start])]);
-  if (Tfield && start >= 0 && isFinite(shortest)) rows.push(['ile razy dłużej', Math.round(Tfield[start] / shortest).toLocaleString('pl-PL') + '×', '']);
-  if (Tfield) { let s = 0; for (let i = 0; i < G.N; i++) s += Tfield[i];
-    rows.push(['średnia z losowego skrzyżowania', fmtKm(s / (G.N - 1)), fmtT(s / (G.N - 1))]); }
-  if (results) {
-    const ok = results.filter(isFinite).sort((a, b) => a - b), n = results.length;
-    const mean = ok.reduce((s, v) => s + v, 0) / (ok.length || 1);
-    rows.push(['symulacja: dotarło', ok.length + ' / ' + n, (100 * ok.length / n).toFixed(0) + '%']);
-    if (ok.length) {
-      rows.push([ok.length < n ? 'średnia MC (tylko ci, co dotarli)' : 'średnia (Monte Carlo)', fmtKm(mean), fmtT(mean)]);
-      rows.push(['mediana (Monte Carlo)', fmtKm(ok[ok.length >> 1]), fmtT(ok[ok.length >> 1])]);
-      const hour = results.filter(v => v <= SPEED_KMH * 1000).length;
-      rows.push(['dotarł w ciągu 1 h', (100 * hour / n).toFixed(1).replace('.', ',') + '%', '']);
-    }
-  }
-  $('res').innerHTML = rows.map(r => '<tr><td>' + r.join('</td><td>') + '</td></tr>').join('');
-  drawHist();
-}
-
-function drawHist() {
-  const c = $('hist'), W = c.clientWidth, H = c.clientHeight, dpr = window.devicePixelRatio || 1;
-  c.width = W * dpr; c.height = H * dpr;
-  const ctx = c.getContext('2d'); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
-  ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#666';
-  if (!results) { ctx.fillText('Histogram drogi pojawi się po symulacji.', 4, H / 2); return; }
-  const ok = results.filter(isFinite);
-  if (!ok.length) { ctx.fillText('Nikt nie dotarł w limicie drogi.', 4, H / 2); return; }
-  const lg = v => Math.log10(v / 1000);
-  let lo = Math.floor(lg(Math.min(shortest, ...ok)) * 2) / 2, hi = Math.ceil(lg(Math.max(...ok)) * 2) / 2;
-  if (hi <= lo) hi = lo + 0.5;
-  const B = 30, bins = new Array(B).fill(0);
-  for (const v of ok) bins[Math.min(B - 1, Math.floor((lg(v) - lo) / (hi - lo) * B))]++;
-  const top = Math.max(...bins), pad = 16, X = v => (lg(v) - lo) / (hi - lo) * W;
-  ctx.fillStyle = '#9aa9b8';
-  bins.forEach((b, i) => { const h = (H - pad - 4) * b / top; ctx.fillRect(i * W / B + 0.5, H - pad - h, W / B - 1, h); });
-  const vline = (v, col, dash) => { if (!isFinite(v)) return; ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.setLineDash(dash);
-    ctx.beginPath(); ctx.moveTo(X(v), 2); ctx.lineTo(X(v), H - pad); ctx.stroke(); ctx.setLineDash([]); };
-  vline(shortest, '#1a9850', []);
-  if (Tfield) vline(Tfield[start], '#d7263d', []);
-  ok.sort((a, b) => a - b); vline(ok[ok.length >> 1], '#555', [4, 3]);
-  ctx.fillStyle = '#555';
-  for (let e = Math.ceil(lo); e <= hi; e++) { const x = (e - lo) / (hi - lo) * W;
-    ctx.fillText((10 ** e).toLocaleString('pl-PL') + ' km', Math.min(W - 40, Math.max(0, x - 10)), H - 3); }
-}
-
-// ------------------------------------------------------------------
-// 6. Symulacja i animacja
-// ------------------------------------------------------------------
-let busy = false;
-async function simulate() {
-  if (busy || !G || start < 0 || target < 0) return;
-  busy = true; $('b-sim').disabled = true; stopAnim();
-  const n = +$('p-n').value, beta = +$('p-beta').value, nb = $('p-nb').checked, cap = +$('p-cap').value * 1000;
-  const w = choiceWeights(beta);
-  visitsE = new Float64Array(G.M); results = [];
-  const t0 = performance.now();
-  let lastYield = t0;
-  for (let k = 0; k < n; k++) {
-    results.push(walkOnce(w, nb, cap, visitsE, null));
-    if (performance.now() - lastYield > 60) {
-      lastYield = performance.now();
-      $('status').textContent = `Symulacja: ${k + 1} / ${n} studentów…`;
-      await new Promise(r => setTimeout(r, 0));
-    }
-  }
-  $('status').textContent = `Symulacja: ${n} studentów w ${((performance.now() - t0) / 1000).toFixed(1).replace('.', ',')} s` +
-    (beta > 0 || nb ? '. Uwaga: dokładna średnia dotyczy β = 0 bez zakazu zawracania.' : '.');
-  // mapa cieplna: środki odcinków z wagą liczby przejść
-  let m = 0; for (let e = 0; e < G.M; e++) if (visitsE[e] > m) m = visitsE[e];
-  heat.setLatLngs(G.geom.map((g, e) => { const p = g[g.length >> 1]; return [p[0], p[1], Math.log1p(visitsE[e]) / Math.log1p(m)]; }));
-  colorMode = 'visits'; document.querySelector('input[name=color][value=visits]').checked = true;
-  restyle(); showResults();
-  busy = false; $('b-sim').disabled = false;
-}
-
-let anim = null;
-function stopAnim() { if (anim) cancelAnimationFrame(anim.raf); anim = null; walkLayer.clearLayers(); $('walkinfo').textContent = ''; }
-function showOne() {
-  if (!G || start < 0 || target < 0) return;
-  stopAnim();
-  const beta = +$('p-beta').value, nb = $('p-nb').checked, cap = +$('p-cap').value * 1000;
-  const trace = [];
-  const L0 = walkOnce(choiceWeights(beta), nb, cap, null, trace);
-  // spłaszczenie trasy do listy punktów z drogą skumulowaną
-  const P = [[G.lat[start], G.lon[start]]], cum = [0];
-  let i = start;
-  for (const k of trace) {
-    const e = G.nbrE[k], g = G.eu[e] === i ? G.geom[e] : G.geom[e].slice().reverse();
-    for (let s = 1; s < g.length; s++) { cum.push(cum[cum.length - 1] + haversine(g[s-1][0], g[s-1][1], g[s][0], g[s][1])); P.push(g[s]); }
-    i = G.nbrO[k];
-  }
-  const trail = L.polyline([], { color: '#d7263d', weight: 3, opacity: 0.75 }).addTo(walkLayer);
-  const dot = L.circleMarker(P[0], { radius: 8, color: '#fff', weight: 3, fillColor: '#d7263d', fillOpacity: 1 })
-    .bindTooltip('student', { direction: 'right' }).addTo(walkLayer);
-  anim = { D: 0, idx: 0, last: performance.now(), raf: 0 };
-  const total = cum[cum.length - 1];
-  const step = now => {
-    const dt = Math.min(0.1, (now - anim.last) / 1000); anim.last = now;
-    anim.D += dt * (10 ** +$('p-speed').value);                        // metrów na sekundę animacji
-    while (anim.idx < cum.length - 2 && cum[anim.idx + 1] < anim.D) anim.idx++;
-    const a = anim.idx, D = Math.min(anim.D, total);
-    const f = cum[a+1] > cum[a] ? (D - cum[a]) / (cum[a+1] - cum[a]) : 1;
-    const pos = a + 1 < P.length ? [P[a][0] + f * (P[a+1][0] - P[a][0]), P[a][1] + f * (P[a+1][1] - P[a][1])] : P[a];
-    dot.setLatLng(pos);
-    trail.setLatLngs(P.slice(Math.max(0, a - 800), a + 1).concat([pos]));
-    $('walkinfo').textContent = `Przeszedł ${fmtKm(D)} (${fmtT(D)} marszu przy ${SPEED_KMH} km/h)` +
-      (D >= total ? (isFinite(L0) ? '. Dotarł do akademika!' : '. Limit drogi wyczerpany, nie dotarł.') : '…');
-    if (D < total) anim.raf = requestAnimationFrame(step);
-  };
-  anim.raf = requestAnimationFrame(step);
-}
-
-// ------------------------------------------------------------------
-// 7. Wczytywanie danych i obsługa interfejsu
-// ------------------------------------------------------------------
-async function loadArea(b, fit) {
-  $('status').textContent = 'Wczytywanie ulic z OpenStreetMap (Overpass API)…';
-  $('b-load').disabled = true;
-  try {
-    const data = await overpass(b.getSouth(), b.getWest(), b.getNorth(), b.getEast());
-    G = buildGraph(data.elements);
-    if (G.N < 3) throw new Error('za mało ulic w tym obszarze');
-    poiFC = { type: 'FeatureCollection', features: data.elements.filter(el => el.tags && !el.tags.highway).map(el => {
-      const p = el.type === 'node' ? el : el.center;
-      if (!p) return null;
-      const typ = el.tags.building === 'dormitory' ? 'akademik' : 'pub';
-      return { type: 'Feature', properties: { typ, nazwa: el.tags.name || (typ === 'pub' ? 'pub bez nazwy' : 'akademik bez nazwy') },
-               geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
-    }).filter(Boolean) };
-    Tfield = null; visitsE = null; results = null; start = target = -1;
-    drawStreets(); drawPois();
-    if (fit) map.fitBounds(streetsLayer.getBounds(), { paddingTopLeft: [window.innerWidth > 700 ? 340 : 0, 0] });
-    // domyślnie: pub najbliżej środka widoku i akademik co najmniej 400 m od niego
-    const c = b.getCenter();
-    const pubs = poiFC.features.filter(f => f.properties.typ === 'pub'), dorms = poiFC.features.filter(f => f.properties.typ === 'akademik');
-    const dist = (f, lat, lon) => haversine(lat, lon, f.geometry.coordinates[1], f.geometry.coordinates[0]);
-    if (pubs.length) { pubs.sort((x, y) => dist(x, c.lat, c.lng) - dist(y, c.lat, c.lng));
-      start = nearestNode(pubs[0].geometry.coordinates[1], pubs[0].geometry.coordinates[0]); startName = pubs[0].properties.nazwa; }
-    else { start = nearestNode(c.lat, b.getWest() * 0.3 + c.lng * 0.7); startName = 'punkt na mapie'; }
-    const sl = G.lat[start], so = G.lon[start];
-    const far = dorms.filter(f => dist(f, sl, so) > 400).sort((x, y) => dist(x, sl, so) - dist(y, sl, so));
-    if (far.length) { target = nearestNode(far[0].geometry.coordinates[1], far[0].geometry.coordinates[0]); targetName = far[0].properties.nazwa; }
-    else { target = nearestNode(c.lat, b.getEast() * 0.3 + c.lng * 0.7); targetName = 'punkt na mapie'; }
-    if (target === start) target = -1;
-    onEndsChanged();
-  } catch (err) {
-    $('status').textContent = 'Nie udało się pobrać danych z Overpass API (' + err.message + '). Spróbuj ponownie za chwilę.';
-  }
-  $('b-load').disabled = false;
-}
-
-$('b-load').onclick = () => {
-  const b = map.getBounds();
-  const area = haversine(b.getSouth(), b.getWest(), b.getNorth(), b.getWest()) * haversine(b.getSouth(), b.getWest(), b.getSouth(), b.getEast()) / 1e6;
-  if (area > 12) { $('status').textContent = `Widok obejmuje ${area.toFixed(0)} km². Przybliż mapę do najwyżej ok. 12 km².`; return; }
-  loadArea(b);
+// ---- Lista sklepów z położeniem w metrach ----
+const shops = zabkiGeoJSON.features.map(f => {
+const lon = f.geometry.coordinates[0]; // GeoJSON: najpierw długość
+const lat = f.geometry.coordinates[1];
+return {
+id: f.properties.id, name: f.properties.name,
+addr: f.properties.addr, city: f.properties.city,
+lat: lat, lon: lon, xy: proj(lat, lon)
 };
-$('b-sim').onclick = simulate;
-$('b-one').onclick = showOne;
-for (const [id, out, f] of [['p-n', 'o-n', v => v], ['p-beta', 'o-beta', v => (+v).toFixed(1).replace('.', ',')],
-    ['p-cap', 'o-cap', v => v + ' km'], ['p-speed', 'o-speed', v => '×' + Math.round(10 ** v / (SPEED_KMH / 3.6)).toLocaleString('pl-PL')]]) {
-  const upd = () => { $(out).textContent = f($(id).value); };
-  $(id).addEventListener('input', upd); upd();
-}
-document.querySelectorAll('input[name=color]').forEach(r => r.onchange = () => { colorMode = r.value; if (G) restyle(); });
-map.on('click', e => {
-  if (!G) return;
-  const n = nearestNode(e.latlng.lat, e.latlng.lng);
-  if (document.querySelector('input[name=mode]:checked').value === 'start') setStart(n); else setTarget(n);
 });
-window.addEventListener('resize', drawHist);
-
-// start: okolice Gmachu Głównego Politechniki Warszawskiej
-loadArea(L.latLngBounds([52.2125, 20.9985], [52.2285, 21.0235]), true);
+if (shops.length === 0) throw new Error('Brak sklepów w Polsce');
+// ---- Triangulacja Delaunaya i diagram Woronoja ----
+const D = d3.Delaunay.from(shops.map(s => s.xy));
+const rogSW = proj(bb.getSouth(), bb.getWest());
+const rogNE = proj(bb.getNorth(), bb.getEast());
+const V = D.voronoi([rogSW[0], rogSW[1], rogNE[0], rogNE[1]]);
+// ---- Komórka Woronoja po najechaniu na sklep ----
+const cells = L.layerGroup().addTo(map);
+function pokazKomorke(id) {
+cells.clearLayers();
+const wielokat = V.cellPolygon(id); // punkty [x, y] w metrach albo null
+if (wielokat === null) return;
+const wierzcholki = wielokat.map(p => unproj(p[0], p[1]));
+L.polygon(wierzcholki, {interactive: false}).addTo(cells);
 }
+
+// ---- Miejscowości ----
+function km(d) {
+return (d / 1000).toFixed(1) + ' km';
+}
+const KIND = {city: 'miasto', town: 'miasto', village: 'wieś', hamlet: 'przysiółek'};
+const places = miejscowosci.map(m => ({
+lat: m[0], lon: m[1], name: m[2], kind: KIND[m[3]] || m[3], xy: proj(m[0], m[1])
+}));
+// ---- Odległość każdej miejscowości do najbliższego sklepu ----
+let hint = 0;
+for (const p of places) {
+hint = D.find(p.xy[0], p.xy[1], hint);
+p.shop = hint;
+p.r = odleglosc(p.xy, shops[hint].xy);
+}
+places.sort((a, b) => b.r - a.r);
+// ---- Ranking: 10 najdalszych miejscowości z rozłącznymi okręgami ----
+const regions = [];
+for (const p of places) {
+let pasuje = true;
+for (const q of regions) {
+if (odleglosc(p.xy, q.xy) < p.r + q.r) {
+pasuje = false;
+break;
+}
+}
+if (pasuje) regions.push(p);
+if (regions.length === 10) break;
+}
+if (regions.length === 0) throw new Error('Nie znaleziono obszaru');
+const best = regions[0];
+regions.forEach((reg, k) => {
+console.log((k + 1) + '. ' + reg.name + ' (' + reg.kind + '): ' + km(reg.r));
+});
+// ---- Ranking na mapie: okręgi i znaczniki z numerami ----
+const pole = L.layerGroup().addTo(map);
+regions.forEach((reg, k) => {
+const okrag = [];
+for (let i = 0; i < 120; i++) {
+const t = i * Math.PI / 60;
+const x = reg.xy[0] + reg.r * Math.cos(t);
+const y = reg.xy[1] + reg.r * Math.sin(t);
+okrag.push(unproj(x, y));
+}
+L.polygon(okrag, {color: '#c2185b', fillOpacity: 0.12}).addTo(pole);
+const miasto = shops[reg.shop].city;
+let opis = (k + 1) + '. ' + esc(reg.name) + ' (' + esc(reg.kind) + '): ';
+opis += km(reg.r) + ' do Żabki';
+if (miasto) opis += ' w: ' + esc(miasto);
+const ikonaNumeru = L.divIcon({className: 'rank', html: String(k + 1),
+iconSize: [26, 26]});
+L.marker([reg.lat, reg.lon], {icon: ikonaNumeru}).bindTooltip(opis).addTo(pole);
+});
+warstwy.addOverlay(pole, '10 obszarów');
+// ---- Panel z wynikiem ----
+const colors = ['#fffbe0', '#fdd36a', '#f08a3c', '#c63b4a', '#6b1d6e', '#2a0d3d'];
+let html = '<b>Biegun niedostępności Żabki</b>';
+html += '<div class="big">≈ ' + km(best.r) + '</div>';
+html += '<b>' + esc(best.name) + '</b> (' + esc(best.kind) + '), ';
+html += best.lat.toFixed(3) + '°, ' + best.lon.toFixed(3) + '°<br>';
+html += '<details><summary>Ranking miejscowości (' + regions.length + ')</summary>';
+html += '<ol style="margin:4px 0;padding-left:22px">';
+for (const reg of regions) {
+html += '<li>' + esc(reg.name) + ': ' + km(reg.r) + '</li>';
+}
+html += '</ol></details>';
+html += 'Sklepów: ' + shops.length + ', miejscowości: ' + places.length + '<br>';
+html += '<div style="height:10px;background:linear-gradient(90deg,' +
+colors.join(',') + ')"></div>';
+html += '<div style="display:flex;justify-content:space-between;font-size:11px">';
+for (let k = 0; k <= 5; k++) {
+html += '<span>' + (9 * k) + (k === 5 ? ' km' : '') + '</span>';
+}
+html += '</div>';
+html += '<label style="display:block;margin-top:8px">Przezroczystość kolorów: ';
+html += '<output>25%</output>';
+html += '<input type="range" min="0" max="100" value="25"';
+html += ' style="width:100%;margin:4px 0">';
+html += '</label>';
+const panel = L.control({position: 'bottomleft'});
+panel.onAdd = () => {
+const el = L.DomUtil.create('div', 'panel');
+el.innerHTML = html;
+const suwak = el.querySelector('input');
+const wartosc = el.querySelector('output');
+suwak.oninput = () => {
+raster.setOpacity(1 - suwak.value / 100);
+wartosc.textContent = suwak.value + '%';
+};
+L.DomEvent.disableClickPropagation(el);
+L.DomEvent.disableScrollPropagation(el);
+return el;
+};
+panel.addTo(map);
+
+// ---- Położenie kursora i odległość do najbliższej Żabki ----
+let ostatni = 0;   // ostatnio znaleziony sklep - podpowiedź dla D.find
+L.control.mousePosition({
+  position: 'bottomright',
+  emptyString: 'Najedź kursorem na mapę',
+  formatter: (lon, lat) => {
+    const p = proj(lat, lon);
+    ostatni = D.find(p[0], p[1], ostatni);
+    const s = shops[ostatni];
+    let tekst = lat.toFixed(4) + '°, ' + lon.toFixed(4) + '°<br>';
+    tekst += 'najbliższa Żabka: ' + km(odleglosc(p, s.xy));
+    if (niepusty(s.city)) tekst += ' (' + esc(s.city) + ')';
+    return tekst;
+  }
+}).addTo(map);
 </script>
 </body>
 </html>
